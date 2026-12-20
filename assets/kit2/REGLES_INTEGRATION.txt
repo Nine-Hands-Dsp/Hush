@@ -1,0 +1,43 @@
+KNOBSMITH - NINE HANDS | DSP - REGLES D'INTEGRATION DU POTARD
+================================================================
+Potard : 03 Noir chrome   (mode classique)
+
+1. FORMAT
+- PNG RGBA (alpha droit, non premultiplie), 800 x 800 px, fond transparent.
+- Pivot = centre exact de l'image (400, 400). Rotation positive = sens horaire,
+  angle 0 = 12 h (repere vers le haut).
+- Ne jamais reechantillonner les calques fixes. Seuls les calques 'TOURNE' pivotent.
+
+2. LUMIERE
+- En haut a gauche, azimut 45 deg, elevation 45 deg : L = (-0.5, -0.5, 0.7071) (x droite, y bas, z vers l'ecran).
+- Ombre portee vers le bas a droite. Ne pas ajouter d'ombres ou de lueurs contraires.
+
+3. PILE DE CALQUES (du dessous vers le dessus)
+  0_couronne.png               TOURNE 
+  1_centre.png                 TOURNE 
+  2_reflet.png                 FIXE    - REFLET MASQUE : alpha x alpha de couronne + centre TOURNE(S)
+  2_reflet_sur.png             FIXE    - variante SURE du reflet (sans masque, moins complete)
+  3_indicateur.png             TOURNE 
+- Les calques TOURNE utilisent tous le meme angle et le meme pivot.
+
+4. LE REFLET
+- Eclairage en espace MONDE : il ne tourne JAMAIS. Pixels blancs (eclat) ou noirs (ombre), l'alpha = la force.
+- Melange normal (source-over).
+- Reflet masque : A_final(x, y) = A_reflet(x, y) * A_couronne_tournee(x, y), puis composer dans l'ordre
+  de la pile. Ne jamais utiliser le reflet masque sans cette multiplication (halos dans les creux).
+- Si le moteur ne sait pas masquer : utiliser la variante _sur.png a la place.
+- Alpha droit dans les PNG ; JUCE travaille en ARGB premultiplie : ne pas premultiplier deux fois.
+
+5. INTEGRATION CONSEILLEE
+- Filmstrip precalcule (si exporte) : 128 images de 128 px, verticale,
+  course -135 a 135 deg. Image = round(valeur normalisee * (N - 1)). Rien ne tourne en direct.
+- Chaque image est calculee a la taille des calques puis reduite UNE fois (haute qualite).
+- En direct (JUCE) : AffineTransform::rotation (angle, cx, cy) en highResamplingQuality pour les calques TOURNE ;
+  masque du reflet via reduceClipRegion (image de la couronne + meme transformation) dans un ScopedSaveState.
+
+6. VERIFICATION
+- Rendu a 0, 37 et 90 deg sur fond sombre ET clair : aucun arc de lumiere flottant dans les creux, aucun liseré sombre.
+- Les eclats restent en haut a gauche a tous les angles ; le repere pointe a 12 h a 0 deg et pivote au centre exact.
+
+7. A NE PAS FAIRE
+- Ne pas faire tourner le reflet ni les calques FIXE. Ne pas recolorer les sprites dans le code.
