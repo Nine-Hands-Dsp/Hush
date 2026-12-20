@@ -1,0 +1,10 @@
+build/
+build-mac/
+dist/
+.vs/
+*.user
+.DS_Store
+docs/*.pdf
+JUCE/
+build-local/
+Sorties/

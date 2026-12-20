@@ -1,0 +1,131 @@
+name: Build Hush VST3
+
+on:
+  push:
+  workflow_dispatch:
+    inputs:
+      mac_runner:
+        description: 'Mac de GitHub : macos-15 (Apple Silicon) ou macos-15-intel'
+        default: 'macos-15'
+
+jobs:
+  windows:
+    runs-on: windows-2022
+    steps:
+      - uses: actions/checkout@v5
+      - name: Configure
+        run: cmake -B build -G "Visual Studio 17 2022" -A x64
+      - name: Build
+        run: cmake --build build --config Release --parallel
+      - name: Upload VST3 (Windows)
+        uses: actions/upload-artifact@v4
+        with:
+          name: Hush-VST3-Windows
+          path: build/Hush_artefacts/Release/VST3/
+          if-no-files-found: error
+
+  macos:
+    runs-on: ${{ inputs.mac_runner || 'macos-15' }}   # Mac Apple Silicon par defaut (binaire universel) ; mac-retry.yml relance sur macos-15-intel si aucune machine n'est prise
+    steps:
+      - uses: actions/checkout@v5
+      - name: Configure (binaire universel Intel + Apple Silicon)
+        run: cmake -B build -G Xcode -DCMAKE_OSX_ARCHITECTURES="arm64;x86_64" -DCMAKE_OSX_DEPLOYMENT_TARGET=10.13
+      - name: Build
+        run: cmake --build build --config Release --parallel
+      - name: Signature locale (ad hoc) et archive
+        run: |
+          cd build/Hush_artefacts/Release/VST3
+          xattr -cr Hush.vst3
+          codesign --force --deep --sign - Hush.vst3
+          codesign --verify --deep --strict Hush.vst3
+          ditto -c -k --sequesterRsrc --keepParent Hush.vst3 "$GITHUB_WORKSPACE/Hush-VST3-macOS.zip"
+      - uses: actions/upload-artifact@v4
+        with:
+          name: Hush-VST3-macOS
+          path: Hush-VST3-macOS.zip
+          if-no-files-found: error
+
+  # Publie la version (tag v<VERSION de CMakeLists>) en Release GitHub, fichiers a nom fixe :
+  # liens fixes (.../releases/latest/download/Hush-VST3-<OS>.zip) suivent chaque version.
+  # Version Windows publiee sans attendre le Mac (Mac de GitHub parfois satures) ;
+  # release-mac ajoute ensuite l'archive macOS a la meme Release.
+  release:
+    if: github.ref == format('refs/heads/{0}', github.event.repository.default_branch)
+    needs: [windows]
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/checkout@v5
+      - name: Version
+        id: v
+        run: echo "version=$(python3 -c "import re;print(re.search(r'^project\s*\(\s*\w+[^)]*?VERSION\s+([0-9.]+)',open('CMakeLists.txt').read(),re.M).group(1))")" >> "$GITHUB_OUTPUT"
+      - uses: actions/download-artifact@v4
+        with:
+          name: Hush-VST3-Windows
+          path: dist/win
+      - name: Archives
+        run: |
+          pack() {
+            src="$1"; out="$GITHUB_WORKSPACE/$2"; wrap="$3"
+            n=$(ls -A "$src" | wc -l); z=$(ls "$src"/*.zip 2>/dev/null | head -1)
+            if [ "$n" = 1 ] && [ -n "$z" ]; then cp "$z" "$out"
+            elif [ -n "$wrap" ]; then mkdir -p "pk/$wrap" && cp -a "$src"/. "pk/$wrap/" && (cd pk && zip -r -q -y "$out" "$wrap") && rm -rf pk
+            else (cd "$src" && zip -r -q -y "$out" .); fi
+          }
+          pack dist/win "Hush-VST3-Windows.zip" ""
+          ls -l *.zip
+      - name: Release
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          TAG="v${{ steps.v.outputs.version }}"
+          FILES="Hush-VST3-Windows.zip"
+          if gh release view "$TAG" >/dev/null 2>&1; then
+            gh release upload "$TAG" $FILES --clobber
+          else
+            gh release create "$TAG" $FILES --target "$GITHUB_SHA" --latest --title "Hush $TAG" --notes "Installation (Windows : C:\Program Files\Common Files\VST3 ; macOS : ~/Library/Audio/Plug-Ins/VST3)."
+          fi
+
+  release-mac:
+    if: github.ref == format('refs/heads/{0}', github.event.repository.default_branch)
+    needs: [release, windows, macos]
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/checkout@v5
+      - name: Version
+        id: v
+        run: echo "version=$(python3 -c "import re;print(re.search(r'^project\s*\(\s*\w+[^)]*?VERSION\s+([0-9.]+)',open('CMakeLists.txt').read(),re.M).group(1))")" >> "$GITHUB_OUTPUT"
+      - uses: actions/download-artifact@v4
+        with:
+          name: Hush-VST3-Windows
+          path: dist/win
+      - uses: actions/download-artifact@v4
+        with:
+          name: Hush-VST3-macOS
+          path: dist/mac
+      - name: Archives
+        run: |
+          pack() {
+            src="$1"; out="$GITHUB_WORKSPACE/$2"; wrap="$3"
+            n=$(ls -A "$src" | wc -l); z=$(ls "$src"/*.zip 2>/dev/null | head -1)
+            if [ "$n" = 1 ] && [ -n "$z" ]; then cp "$z" "$out"
+            elif [ -n "$wrap" ]; then mkdir -p "pk/$wrap" && cp -a "$src"/. "pk/$wrap/" && (cd pk && zip -r -q -y "$out" "$wrap") && rm -rf pk
+            else (cd "$src" && zip -r -q -y "$out" .); fi
+          }
+          pack dist/win "Hush-VST3-Windows.zip" ""
+          pack dist/mac "Hush-VST3-macOS.zip" ""
+          ls -l *.zip
+      - name: Release
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          TAG="v${{ steps.v.outputs.version }}"
+          FILES="Hush-VST3-Windows.zip Hush-VST3-macOS.zip"
+          if gh release view "$TAG" >/dev/null 2>&1; then
+            gh release upload "$TAG" $FILES --clobber
+          else
+            gh release create "$TAG" $FILES --target "$GITHUB_SHA" --latest --title "Hush $TAG" --notes "Installation (Windows : C:\Program Files\Common Files\VST3 ; macOS : ~/Library/Audio/Plug-Ins/VST3)."
+          fi
