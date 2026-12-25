@@ -25,14 +25,14 @@ public:
     void showMenu (const juce::MouseEvent& e, int paramIndex);
     juce::PopupMenu buildContextMenu (int learnIdx = -1);
     void handleMenu (int result, int paramIndex);
-    static juce::File settingsFile();
-    void loadSettings();
-    void saveSettings();
-    int defaultSizeIdx = 0, settingsTick = 0;
-    juce::Time settingsTime;
-    void showPresetMenu (const juce::MouseEvent& e);
+    int settingsTick = 0;
+    static constexpr int numSizes = 3;
+    static int sizeHeight (int idx) { return Layout::heights[juce::jlimit (0, numSizes - 1, idx)]; }
+    void showPresetMenu();
+    void addFactoryItems (juce::PopupMenu&) const;
     void stepPreset (int dir);
     void showStatus (const juce::String& text);
+    void say (const juce::String& text);
     void triggerLearn();
     void askRepaint (juce::Rectangle<int> r);
 
@@ -49,8 +49,7 @@ private:
     void timerCallback() override;
     void rebuildCache();
     void useSoftwareRenderer();
-    void applySize (int idx);
-    void updateHostLock();
+    void setWindowHeight (int h);
     juce::String statusFor (int paramIndex) const;
 
     juce::Image bg, toggleStrip, ledOn, ledGlow, learnGlow, learnOn;
@@ -67,12 +66,15 @@ private:
 
     juce::ComponentBoundsConstrainer constrainer;
     NineHandsWindow::HostLock hostLock;
+    NineHandsWindow::SizeKeeper sizeKeeper;
+    NineHandsPresets::Menus userPresets { proc.presets, *this, [this] (const juce::String& s) { say (s); } };
 
     // etat d'animation
     float ledLevel = 0.0f, drawnLed = -1.0f;
     float learnLevel = 0.0f;
     int   blinkTick = 0;
     float lastVals[HushAudioProcessor::numParams] {};
+    int   lastPresetCounter = 0;
     int   lastMidiEvent = 0, lastLearnedEvent = 0, lastLearnedCount = 0;
     bool  wasLearning = false;
     int   learnRelease = 0;

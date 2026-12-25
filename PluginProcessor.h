@@ -4,6 +4,7 @@
 #include "Denoiser.h"
 #include <array>
 #include <atomic>
+#include "NineHandsPresets.h"
 
 class HushAudioProcessor : public juce::AudioProcessor, private juce::Timer
 {
@@ -44,9 +45,8 @@ public:
     juce::RangedAudioParameter* param (int i) const { return params[(size_t) i]; }
 
     // ---- etat d'interface (message thread)
-    int   uiSizeIdx = -1;           // -1 = suit la taille par defaut
+    std::atomic<int> uiSizeIdx { -1 };   // taille choisie au menu de cette instance (-1 = taille par defaut)
     float glow = 1.0f;              // 0.25 / 0.5 / 0.75 / 1.0
-    juce::String presetName { "Studio Clean" };
 
     // ---- apprentissage (lu par l'interface)
     float learnProgress() const noexcept { return denoiser.learnProgress.load(); }
@@ -68,16 +68,28 @@ public:
     // ---- presets
     struct Preset { const char* name; float reduction, sensitivity, smooth; int mode; };
     static const std::vector<Preset>& factoryPresets();
-    void applyPreset (float reduction, float sensitivity, float smooth, int mode, const juce::String& name);
-    juce::File userPresetFolder() const;
-    juce::Array<juce::File> userPresets() const;
-    static constexpr int numUserSlots = 9;
-    juce::File userSlotFile (int slot) const { return userPresetFolder().getChildFile ("User " + juce::String (slot) + ".hushpreset"); }
+    void applyFactoryPreset (int index);
+    int  currentPreset() const { return presetEdited() ? NineHandsPresets::editedIndex : presets.lastLoaded(); }
+    bool presetEdited() const;                    // un reglage a bouge depuis le dernier chargement ou enregistrement
+    juce::String presetLine() const;              // nom dans la barre, suivi de « * » s'il a ete modifie ; jamais vide
+    std::atomic<int> presetCounter { 0 };         // +1 a chaque preset charge : la fenetre affiche son nom tout de suite
+    // presets du dossier choisi (NineHandsPresets.h)
+    NineHandsPresets::Library presets { JucePlugin_Name, [this] (juce::XmlElement& x) { writePreset (x); }, [this] (const juce::XmlElement& x) { readPreset (x); }, [this] { noteLoaded(); },
+        [] (NineHandsPresets::Library& l)
+        {
+            for (int n = 1; n <= 9; ++n)         // anciens emplacements « User 1 » a « User 9 »
+                if (const auto x = juce::XmlDocument::parse (l.defaultFolder().getChildFile ("User " + juce::String (n) + ".hushpreset"))) l.importPreset ("User " + juce::String (n), *x);
+        } };
     void requestClearProfile() noexcept { clearProfileReq.store (true); }
-    bool saveUserPreset (const juce::File& f);
-    bool loadUserPreset (const juce::File& f);
 
 private:
+    static constexpr int numSound = pMode + 1;    // reglages d'un preset : potards et mode
+    std::array<float, 4> loadedValues { 0.60f, 0.45f, 0.40f, 1.0f };
+    std::atomic<bool> loadedUnknown { false };
+    void noteLoaded();
+    void applyValues (float reduction, float sensitivity, float smooth, int mode);
+    void writePreset (juce::XmlElement&) const;
+    void readPreset (const juce::XmlElement&);
     static juce::AudioProcessorValueTreeState::ParameterLayout createLayout();
     void timerCallback() override;
     void queueValue (int paramIndex, float normalised) noexcept;

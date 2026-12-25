@@ -1,6 +1,6 @@
 cmake_minimum_required(VERSION 3.22)
 
-project(Hush VERSION 1.1.8)
+project(Hush VERSION 1.2.0)
 
 set(CMAKE_CXX_STANDARD 17)
 set(CMAKE_CXX_STANDARD_REQUIRED ON)
@@ -70,8 +70,15 @@ juce_add_binary_data(HushData SOURCES
 
 target_sources(Hush PRIVATE
     PluginProcessor.cpp
-    PluginEditor.cpp
-    NineHandsWindow.cpp)
+    PluginEditor.cpp)
+
+# taille minimale imposee a la fenetre du DAW elle-meme
+if(APPLE)
+    target_sources(Hush PRIVATE WindowMinSize.mm)
+    target_link_libraries(Hush PRIVATE "-framework Cocoa")
+else()
+    target_sources(Hush PRIVATE WindowMinSize.cpp)
+endif()
 
 target_compile_definitions(Hush PUBLIC
     JUCE_WEB_BROWSER=0
@@ -90,7 +97,7 @@ target_link_libraries(Hush
         juce::juce_recommended_warning_flags)
 
 if(WIN32)
-    target_link_libraries(Hush PRIVATE comctl32)
+    target_link_libraries(Hush PRIVATE comctl32 user32)
 endif()
 
 if(HUSH_TOOLS)

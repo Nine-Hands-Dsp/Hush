@@ -4,7 +4,7 @@ target_sources(HushTool PRIVATE
     render.cpp
     ${CMAKE_SOURCE_DIR}/PluginProcessor.cpp
     ${CMAKE_SOURCE_DIR}/PluginEditor.cpp
-    ${CMAKE_SOURCE_DIR}/NineHandsWindow.cpp)
+    ${CMAKE_SOURCE_DIR}/WindowMinSize.cpp)
 target_include_directories(HushTool PRIVATE ${CMAKE_SOURCE_DIR})
 target_compile_definitions(HushTool PRIVATE
     JucePlugin_Name="Hush" JucePlugin_VersionString="${PROJECT_VERSION}"

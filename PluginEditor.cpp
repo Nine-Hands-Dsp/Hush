@@ -157,7 +157,7 @@ struct HushAudioProcessorEditor::Footswitch : public juce::Component
 };
 
 // =====================================================================================
-// Pastille : barre de presets au repos, ligne d'etat pendant les reglages
+// Pastille : fleches toujours affichees ; entre elles, le nom du preset au repos, la ligne d'etat pendant les reglages
 struct HushAudioProcessorEditor::Pill : public juce::Component
 {
     explicit Pill (HushAudioProcessorEditor& e) : ed (e) {}
@@ -166,35 +166,23 @@ struct HushAudioProcessorEditor::Pill : public juce::Component
     {
         const float kk = ed.k();
         auto r = getLocalBounds().toFloat();             // l'ecran en plastique noir est dans le fond
-        const float rad = r.getHeight() * 0.5f;
         const float fontU = 17.0f;                       // texte du preset legerement reduit
-        const float presetA = 1.0f - alpha;
-        if (presetA > 0.01f)
+        const float aw = 34.0f * kk, tri = 5.0f * kk;
+        for (int sgn : { -1, 1 })
         {
-            const float aw = 34.0f * kk, tri = 5.0f * kk;
-            for (int sgn : { -1, 1 })
-            {
-                const float ax = sgn < 0 ? r.getX() + aw * 0.5f : r.getRight() - aw * 0.5f;
-                const float ay = r.getCentreY();
-                juce::Path p;
-                p.addTriangle (ax + sgn * tri, ay, ax - sgn * tri * 0.75f, ay - tri, ax - sgn * tri * 0.75f, ay + tri);
-                const bool hot = hover == sgn;
-                g.setColour ((hot ? juce::Colours::white : kGrey).withAlpha (presetA));
-                g.fillPath (p);
-            }
-            juce::String name = ed.proc.presetName;
-            if (modified) name << " *";
-            g.setColour (juce::Colour (228, 230, 232).withAlpha (presetA));
-            g.setFont (ed.uiFont (fontU));
-            g.drawFittedText (name, r.reduced (34.0f * kk, 0).toNearestInt(), juce::Justification::centred, 1, 0.6f);
+            const float ax = sgn < 0 ? r.getX() + aw * 0.5f : r.getRight() - aw * 0.5f;
+            const float ay = r.getCentreY();
+            juce::Path p;
+            p.addTriangle (ax + sgn * tri, ay, ax - sgn * tri * 0.75f, ay - tri, ax - sgn * tri * 0.75f, ay + tri);
+            g.setColour (hover == sgn ? juce::Colours::white : kGrey);
+            g.fillPath (p);
         }
-        if (alpha > 0.01f)
-        {
-            g.setColour (juce::Colour (228, 230, 232).withAlpha (alpha));
-            g.setFont (ed.uiFont (fontU));
-            g.drawFittedText (status, r.reduced (rad, 0).toNearestInt(), juce::Justification::centred, 1, 0.6f);
-        }
+        g.setColour (juce::Colour (228, 230, 232));
+        g.setFont (ed.uiFont (fontU));
+        g.drawFittedText (statusShown() ? status : line, r.reduced (aw, 0).toNearestInt(), juce::Justification::centred, 1, 0.6f);
     }
+
+    bool statusShown() const { return holdTicks > 0 && status.isNotEmpty(); }
 
     void mouseMove (const juce::MouseEvent& e) override
     {
@@ -207,38 +195,35 @@ struct HushAudioProcessorEditor::Pill : public juce::Component
     void mouseDown (const juce::MouseEvent& e) override
     {
         if (e.mods.isPopupMenu()) { ed.showMenu (e, -1); return; }
-        if (alpha > 0.05f) { holdTicks = 0; fast = true; return; }  // un clic fait revenir la barre de presets
+        if (holdTicks > 0) { holdTicks = 0; ed.askRepaint (getBoundsInParent()); }       // la ligne d'etat ne bloque pas les clics
         const float aw = 34.0f * ed.k();
         if (e.position.x < aw) ed.stepPreset (-1);
         else if (e.position.x > getWidth() - aw) ed.stepPreset (1);
-        else ed.showPresetMenu (e);
+        else ed.showPresetMenu();
     }
 
     void show (const juce::String& s)
     {
         status = s;
         holdTicks = 75;     // ~2,5 s a 30 Hz
-        fast = false;
         ed.askRepaint (getBoundsInParent());
     }
 
-    void update (bool isModified)
+    void update (const juce::String& presetLine, bool presetLoaded)
     {
-        const float before = alpha;
-        if (holdTicks > 0) { --holdTicks; alpha = juce::jmin (1.0f, alpha + 0.3f); }          // ~120 ms
-        else alpha = juce::jmax (0.0f, alpha - (fast ? 0.34f : 0.11f));                        // ~300 ms
-        if (std::abs (alpha - before) > 0.001f || isModified != modified)
+        const bool was = statusShown();
+        if (presetLoaded) holdTicks = 0;                 // preset charge : son nom tout de suite
+        else if (holdTicks > 0) --holdTicks;
+        if (statusShown() != was || presetLine != line)
         {
-            modified = isModified;
+            line = presetLine;
             ed.askRepaint (getBoundsInParent());
         }
     }
 
     HushAudioProcessorEditor& ed;
-    juce::String status;
-    float alpha = 0.0f;
+    juce::String status, line;
     int holdTicks = 0, hover = 0;
-    bool fast = false, modified = false;
 };
 
 // =====================================================================================
@@ -250,7 +235,7 @@ HushAudioProcessorEditor::HushAudioProcessorEditor (HushAudioProcessor& p)
     menuLnf.f = { juce::Typeface::createSystemTypefaceFor (BinaryData::PoppinsRegular_ttf, BinaryData::PoppinsRegular_ttfSize),
                   juce::Typeface::createSystemTypefaceFor (BinaryData::PoppinsMedium_ttf,  BinaryData::PoppinsMedium_ttfSize),
                   juce::Typeface::createSystemTypefaceFor (BinaryData::PoppinsBold_ttf,    BinaryData::PoppinsBold_ttfSize) };
-    loadSettings();
+    proc.glow = (float) NineHandsGlow::percent (JucePlugin_Name) / 100.0f;       // Glow : commun a toutes les fenetres
     setOpaque (true);
     auto img = [] (const char* d, int s) { return juce::ImageCache::getFromMemory (d, s); };
     bg          = img (BinaryData::background_png,   BinaryData::background_pngSize);
@@ -297,7 +282,9 @@ HushAudioProcessorEditor::HushAudioProcessorEditor (HushAudioProcessor& p)
     setResizable (true, true);
     setResizeLimits (minW, Layout::defaultH, maxW, Layout::maxH);
     if (auto* c = getConstrainer()) c->setFixedAspectRatio ((double) Layout::W / (double) Layout::H);
-    applySize (proc.uiSizeIdx);
+    hostLock.setLimits (minW, Layout::defaultH, maxW, Layout::maxH);
+    pill->line = proc.presetLine(); lastPresetCounter = proc.presetCounter.load();
+    setWindowHeight (sizeHeight (NineHandsWindow::openIndex (JucePlugin_Name, proc.uiSizeIdx.load(), numSizes)));
     startTimerHz (30);
 }
 
@@ -305,7 +292,6 @@ HushAudioProcessorEditor::~HushAudioProcessorEditor()
 {
     juce::PopupMenu::dismissAllActiveMenus();
     stopTimer();
-    hostLock.release();
 }
 
 juce::Rectangle<int> HushAudioProcessorEditor::unitsToPx (float cx, float cy, float w, float h) const
@@ -321,10 +307,11 @@ juce::Font HushAudioProcessorEditor::uiFont (float unitsHeight) const
     return juce::Font (o.withPointHeight (unitsHeight * k()));
 }
 
-void HushAudioProcessorEditor::applySize (int idx)
+void HushAudioProcessorEditor::setWindowHeight (int h)
 {
-    const int h = idx < 0 || idx > 2 ? Layout::heights[juce::jlimit (0, 2, defaultSizeIdx)] : Layout::heights[idx];
-    setSize (juce::roundToInt (h * Layout::W / Layout::H), h);
+    h = juce::jlimit (Layout::defaultH, Layout::maxH, h);
+    setSize (juce::roundToInt ((float) h * Layout::W / Layout::H), h);
+    hostLock.enforce();
 }
 
 void HushAudioProcessorEditor::resized()
@@ -338,13 +325,12 @@ void HushAudioProcessorEditor::resized()
     pill->setBounds (unitsToPx ((Layout::screenX0 + Layout::screenX1) * 0.5f, (Layout::screenY0 + Layout::screenY1) * 0.5f,
                                Layout::screenX1 - Layout::screenX0, Layout::screenY1 - Layout::screenY0));
     resizeSettle = cache.isValid() ? 3 : 1;
-    updateHostLock();
 }
 
 void HushAudioProcessorEditor::parentHierarchyChanged()
 {
     useSoftwareRenderer();
-    updateHostLock();
+    hostLock.track (*this);
 }
 
 void HushAudioProcessorEditor::visibilityChanged()
@@ -364,15 +350,6 @@ void HushAudioProcessorEditor::useSoftwareRenderer()
         if (peer->getCurrentRenderingEngine() != idx) peer->setCurrentRenderingEngine (idx);
     }
    #endif
-}
-
-void HushAudioProcessorEditor::updateHostLock()
-{
-    if (auto* peer = getPeer())
-    {
-        const int minW = juce::roundToInt (Layout::defaultH * Layout::W / Layout::H);
-        hostLock.apply (peer->getNativeHandle(), minW, Layout::defaultH, juce::jmax (1, getWidth()), juce::jmax (1, getHeight()));
-    }
 }
 
 void HushAudioProcessorEditor::askRepaint (juce::Rectangle<int> r)
@@ -497,10 +474,11 @@ void HushAudioProcessorEditor::timerCallback()
     {
         lastPeer = peerId;
         useSoftwareRenderer();
-        updateHostLock();
         repaint();
     }
     else if (++rendererTick >= 30) { rendererTick = 0; useSoftwareRenderer(); }
+    hostLock.track (*this);
+    sizeKeeper.tick (*this, getHeight(), [this] { return sizeHeight (NineHandsWindow::openIndex (JucePlugin_Name, proc.uiSizeIdx.load(), numSizes)); }, [this] (int h) { setWindowHeight (h); });
 
     if (pendingAskMs > 0.0 && isShowing() && nowMs() - pendingAskMs > 1500.0)
     {
@@ -518,17 +496,12 @@ void HushAudioProcessorEditor::timerCallback()
     }
     if (resizeSettle > 0 && --resizeSettle == 0) { rebuildCache(); askRepaint (getLocalBounds()); }
 
-    // reglages communs relus toutes les ~3 s (glow change dans une autre fenetre)
+    // Glow choisi dans une autre fenetre : relu toutes les ~3 s
     if (++settingsTick >= 90)
     {
         settingsTick = 0;
-        const auto f = settingsFile();
-        if (f.existsAsFile() && f.getLastModificationTime() != settingsTime)
-        {
-            loadSettings();
-            drawnLed = -1.0f; learn->drawnLevel = -1.0f;
-            repaint();
-        }
+        const float gl = (float) NineHandsGlow::percent (JucePlugin_Name) / 100.0f;
+        if (std::abs (gl - proc.glow) > 0.001f) { proc.glow = gl; drawnLed = -1.0f; learn->drawnLevel = -1.0f; repaint(); }
     }
 
     // apprentissage
@@ -565,7 +538,9 @@ void HushAudioProcessorEditor::timerCallback()
             if (i != P::pLearn) { ++nhChanged; nhLast = i; }
         }
     }
-    if (nhLast >= 0 && nhChanged <= 2 && ! learning) showStatus (statusFor (nhLast));
+    const int pc = proc.presetCounter.load();
+    const bool loaded = pc != lastPresetCounter; lastPresetCounter = pc;
+    if (nhLast >= 0 && nhChanged <= 2 && ! learning && ! loaded) showStatus (statusFor (nhLast));
 
     // LED : allumee si l'effet est actif, clignote pendant l'apprentissage
     ++blinkTick;
@@ -603,16 +578,7 @@ void HushAudioProcessorEditor::timerCallback()
     toggle->update();
     foot->update();
 
-    // preset modifie ?
-    bool modified = false;
-    for (const auto& pr : P::factoryPresets())
-        if (proc.presetName == pr.name)
-        {
-            const float vals[4] = { pr.reduction, pr.sensitivity, pr.smooth, (float) pr.mode };
-            for (int i = 0; i < 3; ++i) modified |= std::abs (proc.param (i)->getValue() - vals[i]) > 0.004f;
-            modified |= (proc.param (P::pMode)->getValue() > 0.5f ? 1 : 0) != pr.mode;
-        }
-    pill->update (modified);
+    pill->update (proc.presetLine(), loaded);
 }
 
 juce::String HushAudioProcessorEditor::statusFor (int i) const
@@ -627,6 +593,13 @@ juce::String HushAudioProcessorEditor::statusFor (int i) const
         case P::pOn:          return v > 0.5f ? "HUSH  ON" : "BYPASS";
         default:              return {};
     }
+}
+
+// message bref a la place du nom, meme si un preset vient d'etre charge ou enregistre
+void HushAudioProcessorEditor::say (const juce::String& text)
+{
+    showStatus (text);
+    lastPresetCounter = proc.presetCounter.load();
 }
 
 void HushAudioProcessorEditor::showStatus (const juce::String& text)
@@ -645,49 +618,19 @@ void HushAudioProcessorEditor::mouseDown (const juce::MouseEvent& e)
     if (e.mods.isPopupMenu()) showMenu (e, -1);
 }
 
-// ------------------------------------------------------------------------------ reglages communs
-// settings.xml commun a toutes les fenetres : Nine Hands DSP/Hush/settings.xml (glowPercent, defaultSize)
-juce::File HushAudioProcessorEditor::settingsFile()
-{
-    return juce::File::getSpecialLocation (juce::File::userApplicationDataDirectory)
-        .getChildFile ("Nine Hands DSP").getChildFile ("Hush").getChildFile ("settings.xml");
-}
-
-void HushAudioProcessorEditor::loadSettings()
-{
-    const auto f = settingsFile();
-    settingsTime = f.getLastModificationTime();
-    std::unique_ptr<juce::XmlElement> x;
-    if (f.existsAsFile()) x = juce::XmlDocument::parse (f);
-    const int gp = x != nullptr ? juce::jlimit (25, 100, x->getIntAttribute ("glowPercent", 100)) : 100;
-    defaultSizeIdx = x != nullptr ? juce::jlimit (0, 2, x->getIntAttribute ("defaultSize", 0)) : 0;
-    proc.glow = (float) gp / 100.0f;
-}
-
-void HushAudioProcessorEditor::saveSettings()
-{
-    juce::XmlElement x ("HushSettings");
-    x.setAttribute ("glowPercent", juce::roundToInt (proc.glow * 100.0f));
-    x.setAttribute ("defaultSize", defaultSizeIdx);
-    const auto f = settingsFile();
-    f.getParentDirectory().createDirectory();
-    x.writeTo (f);
-    settingsTime = f.getLastModificationTime();
-}
-
 // ------------------------------------------------------------------------------ menus (design d'Octopus)
 namespace
 {
-const juce::Colour kAccent (140, 190, 255);   // bleu pale de Hush
+const juce::Colour kHushBlue (140, 190, 255);   // bleu pale de Hush
 const char* displayName (int i)
 {
     static const char* n[] = { "Reduction", "Sensitivity", "Smooth", "Auto/Hold", "Bypass", "Learn" };
     return n[i];
 }
-NineHandsMenu::Icon controlIcon (int i)
+int controlIcon (int i)
 {
     if (i == P::pMode) return NineHandsMenu::icoSwitch;
-    if (i == P::pOn || i == P::pLearn) return NineHandsMenu::icoFoot;
+    if (i == P::pOn || i == P::pLearn) return NineHandsMenu::icoSwitch;
     return NineHandsMenu::icoKnob;
 }
 }
@@ -702,40 +645,29 @@ juce::PopupMenu HushAudioProcessorEditor::buildContextMenu (int pi)
     {
         // clic droit sur une commande : 4 lignes
         const int cc = proc.ccFor (pi);
-        addHeader (m, menuLnf.f, controlIcon (pi), kAccent, displayName (pi),
-                   cc >= 0 ? "MIDI: CC " + juce::String (cc) : juce::String ("MIDI: not assigned"));
+        addHeader (m, menuLnf.f, controlIcon (pi), kHushBlue, displayName (pi),
+                   cc >= 0 ? "MIDI: CC " + juce::String (cc) : juce::String ("MIDI: Not Assigned"));
         m.addItem (1, "MIDI Learn: " + juce::String (displayName (pi)), true, armed == pi);
         m.addItem (2, "Clear MIDI: " + juce::String (displayName (pi)), cc >= 0);
-        m.addItem (61, "Cancel MIDI learn", armed >= 0);
+        m.addItem (61, "Cancel MIDI Learn", armed >= 0);
         return m;
     }
 
     // 1. en-tete
-    addHeader (m, menuLnf.f, icoPedal, kAccent, "Hush", "Noise reduction  v" + juce::String (JucePlugin_VersionString));
+    addHeader (m, menuLnf.f, icoPedal, kHushBlue, "Hush", "Noise Reduction  v" + juce::String (JucePlugin_VersionString));
 
     // 2. presets
-    const auto& fp = P::factoryPresets();
     juce::PopupMenu factory;
-    for (int i = 0; i < (int) fp.size(); ++i)
-        factory.addItem (100 + i, juce::String (i + 1) + ". " + fp[(size_t) i].name, true, proc.presetName == fp[(size_t) i].name);
-    m.addSubMenu ("Factory presets", factory);
-    juce::PopupMenu load, save;
-    for (int n = 1; n <= P::numUserSlots; ++n)
-    {
-        const bool exists = proc.userSlotFile (n).existsAsFile();
-        const juce::String name ("User " + juce::String (n));
-        load.addItem (200 + n, exists ? name : name + "  (empty)", exists, proc.presetName == name);
-        save.addItem (300 + n, name);
-    }
-    m.addSubMenu ("Load user preset", load);
-    m.addSubMenu ("Save user preset", save);
+    addFactoryItems (factory);
+    m.addSubMenu ("Factory Presets", factory);
+    userPresets.add (m, proc.currentPreset());
     m.addSeparator();
 
     // 3. reglages propres a Hush
     juce::PopupMenu settings;
-    settings.addSectionHeader ("Noise profile");
-    addItem (settings, 80, "Learn noise profile (1.5 s)", true, false, icoGate);
-    settings.addItem (81, "Clear learned profile", proc.hasProfile());
+    settings.addSectionHeader ("Noise Profile");
+    addItem (settings, 80, "Learn Noise Profile (1.5 s)", icoGate);
+    settings.addItem (81, "Clear Learned Profile", proc.hasProfile());
     m.addSubMenu ("Settings", settings);
     m.addSeparator();
 
@@ -746,65 +678,49 @@ juce::PopupMenu HushAudioProcessorEditor::buildContextMenu (int pi)
     for (int i : order)
     {
         const int cc = proc.ccFor (i);
-        const juce::String t ("Learn: " + juce::String (displayName (i)) + " (" + (cc >= 0 ? "CC " + juce::String (cc) : juce::String ("not assigned")) + ")");
-        if (i == P::pOn) addItem (midi, 50 + i, t, true, armed == i, icoSwitch);
+        const juce::String t ("Learn: " + juce::String (displayName (i)) + " (" + (cc >= 0 ? "CC " + juce::String (cc) : juce::String ("Not Assigned")) + ")");
+        if (i == P::pOn) addItem (midi, 50 + i, t, icoSwitch, true, armed == i);
         else midi.addItem (50 + i, t, true, armed == i);
     }
     midi.addSeparator();
-    midi.addItem (61, "Cancel MIDI learn", armed >= 0);
-    midi.addItem (60, "Clear all MIDI assignments");
+    midi.addItem (61, "Cancel MIDI Learn", armed >= 0);
+    midi.addItem (60, "Clear All MIDI Assignments");
     midi.addSeparator();
-    midi.addItem (20, "MIDI footswitch latching (127 = on / 0 = off)", true, proc.footMode.load() == 0);
-    midi.addItem (21, "MIDI footswitch momentary (toggle each press)", true, proc.footMode.load() == 1);
+    NineHandsWindow::addMidiFootswitchMode (midi, proc.footMode.load() == 0);
     midi.addSeparator();
-    midi.addSectionHeader ("Expression pedal");
+    midi.addSectionHeader ("Expression Pedal");
     bool inv = true;
     for (int i = 0; i <= P::pSmooth; ++i) inv = inv && proc.invertExpr[i].load();
-    midi.addItem (70, "Invert pedal direction", true, inv);
+    midi.addItem (70, "Invert Pedal Direction", true, inv);
     m.addSubMenu ("MIDI", midi);
     m.addSeparator();
 
     // 5. taille
-    juce::PopupMenu size, def;
-    const char* labels[3] = { "60 %", "75 %", "100 %" };
-    const int cur = proc.uiSizeIdx < 0 ? defaultSizeIdx : proc.uiSizeIdx;
-    for (int i = 0; i < 3; ++i)
-        addItem (size, 40 + i, juce::String (labels[i]) + (i == 0 ? "  (default)" : ""), true, cur == i, icoSize);
-    size.addSeparator();
-    for (int i = 0; i < 3; ++i) addItem (def, 44 + i, labels[i], true, defaultSizeIdx == i, icoSize);
-    size.addSubMenu ("Default size", def);
-    m.addSubMenu ("Plugin size", size);
+    const char* labels[numSizes] = { "60 %", "75 %", "100 %" };
+    m.addSubMenu ("Plugin Size", NineHandsWindow::sizeMenu (JucePlugin_Name, numSizes, labels, Layout::heights, getHeight()));
 
     // 6. halo des lumieres (LED, poussoir learn) : 25 / 50 / 75 / 100 %
-    juce::PopupMenu glowM;
-    const int gp = juce::roundToInt (proc.glow * 100.0f);
-    for (int i = 0; i < 4; ++i)
-    {
-        const int v = 25 * (i + 1);
-        addItem (glowM, 30 + i, juce::String (v) + " %" + (v == 100 ? "  (default)" : ""), true, gp == v, icoGlow);
-    }
-    m.addSubMenu ("Glow intensity", glowM);
+    m.addSubMenu ("Glow Intensity", NineHandsWindow::glowMenu (juce::roundToInt (proc.glow * 100.0f)));
     return m;
 }
 
 void HushAudioProcessorEditor::handleMenu (int r, int pi)
 {
     auto& pr = proc;
-    if (r == 0) return;
+    if (r <= 0 || userPresets.handle (r)) return;
     if (r == 1) { pr.armMidiLearn (pr.armedParam() == pi ? -1 : pi); return; }
     if (r == 2) { pr.forgetMidi (pi); showStatus ("MIDI CLEARED"); return; }
-    if (r == 20 || r == 21) { pr.footMode.store (r - 20); return; }
-    if (r >= 30 && r <= 33)
+    if (r == NineHandsWindow::idLatch || r == NineHandsWindow::idMomentary) { pr.footMode.store (r == NineHandsWindow::idMomentary ? 1 : 0); return; }
+    int inst = pr.uiSizeIdx.load();
+    if (const int sz = NineHandsWindow::handleSize (r, JucePlugin_Name, numSizes, inst); sz >= 0) { pr.uiSizeIdx = inst; setWindowHeight (sizeHeight (sz)); return; }
+    if (const int pc = NineHandsWindow::handleGlow (r, JucePlugin_Name))
     {
-        pr.glow = 0.25f * (float) (r - 29);
-        saveSettings();
+        pr.glow = (float) pc / 100.0f;
         drawnLed = -1.0f; learn->drawnLevel = -1.0f;
-        showStatus ("Glow  " + juce::String (juce::roundToInt (pr.glow * 100.0f)) + " %");
+        say ("Glow  " + juce::String (pc) + " %");
         repaint();
         return;
     }
-    if (r >= 40 && r <= 42) { pr.uiSizeIdx = r - 40; applySize (pr.uiSizeIdx); return; }
-    if (r >= 44 && r <= 46) { defaultSizeIdx = r - 44; saveSettings(); if (pr.uiSizeIdx < 0) applySize (-1); return; }
     if (r >= 50 && r < 50 + P::numParams) { const int i = r - 50; pr.armMidiLearn (pr.armedParam() == i ? -1 : i); return; }
     if (r == 60) { for (int i = 0; i < P::numParams; ++i) pr.forgetMidi (i); showStatus ("MIDI CLEARED"); return; }
     if (r == 61) { pr.armMidiLearn (-1); return; }
@@ -817,21 +733,7 @@ void HushAudioProcessorEditor::handleMenu (int r, int pi)
     }
     if (r == 80) { triggerLearn(); return; }
     if (r == 81) { pr.requestClearProfile(); showStatus ("NOISE PROFILE CLEARED"); return; }
-    const auto& f = P::factoryPresets();
-    if (r >= 100 && r < 100 + (int) f.size())
-    {
-        const auto& p = f[(size_t) (r - 100)];
-        pr.applyPreset (p.reduction, p.sensitivity, p.smooth, p.mode, p.name);
-        askRepaint (pill->getBoundsInParent());
-        return;
-    }
-    if (r > 200 && r <= 200 + P::numUserSlots) { pr.loadUserPreset (pr.userSlotFile (r - 200)); askRepaint (pill->getBoundsInParent()); return; }
-    if (r > 300 && r <= 300 + P::numUserSlots)
-    {
-        if (pr.saveUserPreset (pr.userSlotFile (r - 300))) showStatus ("SAVED  User " + juce::String (r - 300));
-        askRepaint (pill->getBoundsInParent());
-        return;
-    }
+    if (r >= 100 && r < 100 + (int) P::factoryPresets().size()) pr.applyFactoryPreset (r - 100);
 }
 
 void HushAudioProcessorEditor::showMenu (const juce::MouseEvent& e, int pi)
@@ -844,47 +746,27 @@ void HushAudioProcessorEditor::showMenu (const juce::MouseEvent& e, int pi)
                      [safe, pi] (int r) { if (safe != nullptr) safe->handleMenu (r, pi); });
 }
 
-void HushAudioProcessorEditor::showPresetMenu (const juce::MouseEvent& e)
+void HushAudioProcessorEditor::addFactoryItems (juce::PopupMenu& m) const
 {
-    using namespace NineHandsMenu;
-    juce::ignoreUnused (e);
+    const auto& fp = P::factoryPresets();
+    for (int i = 0; i < (int) fp.size(); ++i)
+        NineHandsMenu::addItem (m, 100 + i, juce::String (i + 1) + ". " + fp[(size_t) i].name, NineHandsMenu::icoDot, true, proc.currentPreset() == i);
+}
+
+void HushAudioProcessorEditor::showPresetMenu()
+{
     juce::PopupMenu m;
     m.setLookAndFeel (&menuLnf);
-    addHeader (m, menuLnf.f, icoPreset, kAccent, "Presets", proc.presetName);
-    const auto& fp = P::factoryPresets();
-    juce::PopupMenu factory;
-    for (int i = 0; i < (int) fp.size(); ++i)
-        factory.addItem (100 + i, juce::String (i + 1) + ". " + fp[(size_t) i].name, true, proc.presetName == fp[(size_t) i].name);
-    m.addSubMenu ("Factory presets", factory);
-    juce::PopupMenu load, save;
-    for (int n = 1; n <= P::numUserSlots; ++n)
-    {
-        const bool exists = proc.userSlotFile (n).existsAsFile();
-        const juce::String name ("User " + juce::String (n));
-        load.addItem (200 + n, exists ? name : name + "  (empty)", exists, proc.presetName == name);
-        save.addItem (300 + n, name);
-    }
-    m.addSubMenu ("Load user preset", load);
-    m.addSubMenu ("Save user preset", save);
+    NineHandsMenu::addHeader (m, menuLnf.f, NineHandsMenu::icoPreset, kHushBlue, "Presets", proc.presetLine());
+    addFactoryItems (m);
+    m.addSeparator();
+    userPresets.add (m, proc.currentPreset());
     juce::Component::SafePointer<HushAudioProcessorEditor> safe (this);
-    m.showMenuAsync (juce::PopupMenu::Options().withMousePosition(),
+    m.showMenuAsync (NineHandsWindow::centredOn (m, menuLnf, pill->getScreenBounds()),
                      [safe] (int r) { if (safe != nullptr) safe->handleMenu (r, -1); });
 }
 
-void HushAudioProcessorEditor::stepPreset (int dir)
+void HushAudioProcessorEditor::stepPreset (int dir)       // presets d'usine, puis ceux du dossier
 {
-    juce::StringArray names;
-    for (const auto& p : P::factoryPresets()) names.add (p.name);
-    const auto user = proc.userPresets();
-    for (const auto& f : user) names.add (f.getFileNameWithoutExtension());
-    int idx = names.indexOf (proc.presetName);
-    idx = (idx < 0 ? 0 : (idx + dir + names.size()) % names.size());
-    const int nf = (int) P::factoryPresets().size();
-    if (idx < nf)
-    {
-        const auto& p = P::factoryPresets()[(size_t) idx];
-        proc.applyPreset (p.reduction, p.sensitivity, p.smooth, p.mode, p.name);
-    }
-    else proc.loadUserPreset (user[idx - nf]);
-    askRepaint (pill->getBoundsInParent());
+    userPresets.step (dir, proc.currentPreset(), (int) P::factoryPresets().size(), [this] (int i) { proc.applyFactoryPreset (i); });
 }

@@ -258,59 +258,65 @@ void HushAudioProcessor::timerCallback()
 }
 
 // ------------------------------------------------------------------ presets
-void HushAudioProcessor::applyPreset (float r, float se, float sm, int mode, const juce::String& name)
+void HushAudioProcessor::applyValues (float r, float se, float sm, int mode)
 {
     auto set = [] (juce::RangedAudioParameter* p, float v) { p->beginChangeGesture(); p->setValueNotifyingHost (v); p->endChangeGesture(); };
     set (params[pReduction], r);
     set (params[pSensitivity], se);
     set (params[pSmooth], sm);
     set (params[pMode], params[pMode]->convertTo0to1 ((float) mode));
-    presetName = name;
 }
 
-juce::File HushAudioProcessor::userPresetFolder() const
+void HushAudioProcessor::applyFactoryPreset (int index)
 {
-    return juce::File::getSpecialLocation (juce::File::userDocumentsDirectory)
-        .getChildFile ("Nine Hands DSP").getChildFile ("Hush").getChildFile ("Presets");
+    const auto& p = factoryPresets()[(size_t) juce::jlimit (0, (int) factoryPresets().size() - 1, index)];
+    applyValues (p.reduction, p.sensitivity, p.smooth, p.mode);
+    presets.noteFactory (index);
+    noteLoaded();
 }
 
-juce::Array<juce::File> HushAudioProcessor::userPresets() const
+void HushAudioProcessor::noteLoaded()
 {
-    juce::Array<juce::File> f;
-    for (int i = 1; i <= numUserSlots; ++i)
-        if (userSlotFile (i).existsAsFile()) f.add (userSlotFile (i));
-    return f;
+    for (int i = 0; i < numSound; ++i) loadedValues[(size_t) i] = params[(size_t) i]->getValue();
+    loadedUnknown = false;
+    ++presetCounter;
 }
 
-bool HushAudioProcessor::saveUserPreset (const juce::File& f)
+bool HushAudioProcessor::presetEdited() const
 {
-    juce::XmlElement x ("HushPreset");
+    if (loadedUnknown.load()) return true;
+    for (int i = 0; i < numSound; ++i) if (std::abs (params[(size_t) i]->getValue() - loadedValues[(size_t) i]) > 0.004f) return true;
+    return false;
+}
+
+juce::String HushAudioProcessor::presetLine() const
+{
+    return presets.line (currentPreset(), (int) factoryPresets().size(), [] (int i) { return juce::String (factoryPresets()[(size_t) i].name); });
+}
+
+void HushAudioProcessor::writePreset (juce::XmlElement& x) const
+{
     for (int i : { (int) pReduction, (int) pSensitivity, (int) pSmooth })
         x.setAttribute (paramIds[i], (double) raw[(size_t) i]->load());
     x.setAttribute ("mode", raw[pMode]->load() > 0.5f ? 1 : 0);
-    f.getParentDirectory().createDirectory();
-    if (! x.writeTo (f)) return false;
-    presetName = f.getFileNameWithoutExtension();
-    return true;
 }
 
-bool HushAudioProcessor::loadUserPreset (const juce::File& f)
+void HushAudioProcessor::readPreset (const juce::XmlElement& x)
 {
-    auto x = juce::XmlDocument::parse (f);
-    if (x == nullptr || ! x->hasTagName ("HushPreset")) return false;
-    applyPreset ((float) x->getDoubleAttribute ("reduction", 0.6), (float) x->getDoubleAttribute ("sensitivity", 0.45),
-                 (float) x->getDoubleAttribute ("smooth", 0.4), x->getIntAttribute ("mode", 1), f.getFileNameWithoutExtension());
-    return true;
+    applyValues ((float) x.getDoubleAttribute ("reduction", 0.6), (float) x.getDoubleAttribute ("sensitivity", 0.45),
+                 (float) x.getDoubleAttribute ("smooth", 0.4), x.getIntAttribute ("mode", 1));
 }
 
 // ------------------------------------------------------------------ etat
 void HushAudioProcessor::getStateInformation (juce::MemoryBlock& destData)
 {
     auto state = apvts.copyState();
-    state.setProperty ("uiSize", uiSizeIdx, nullptr);
+    state.removeProperty ("uiSize", nullptr);
     state.setProperty ("glow", glow, nullptr);
     state.setProperty ("footMode", footMode.load(), nullptr);
-    state.setProperty ("presetName", presetName, nullptr);
+    state.removeProperty ("presetName", nullptr);
+    state.setProperty ("currentPreset", currentPreset(), nullptr);
+    presets.store (state);
     juce::String map, inv;
     for (int c = 0; c < 128; ++c)
         if (ccMap[(size_t) c].load() >= 0) map << c << ":" << paramIds[ccMap[(size_t) c].load()] << ";";
@@ -349,11 +355,8 @@ void HushAudioProcessor::setStateInformation (const void* data, int sizeInBytes)
     if (xml == nullptr) return;
     auto state = juce::ValueTree::fromXml (*xml);
     if (! state.isValid()) return;
-    uiSizeIdx = (int) state.getProperty ("uiSize", -1);
-    uiSizeIdx = -1;   // NINEHANDS_SIZE_SESSION : la fenetre rouvre a la taille par defaut du plugin (taille de l'instance gardee pendant la session seulement)
     glow = (float) state.getProperty ("glow", 1.0f);
     footMode.store ((int) state.getProperty ("footMode", 0));
-    presetName = state.getProperty ("presetName", "Studio Clean").toString();
 
     for (auto& c : ccMap) c.store (-1);
     for (auto& tok : juce::StringArray::fromTokens (state.getProperty ("midiMap", "").toString(), ";", ""))
@@ -385,6 +388,15 @@ void HushAudioProcessor::setStateInformation (const void* data, int sizeInBytes)
         }
     }
     apvts.replaceState (state);
+    const bool oldProject = ! state.hasProperty ("basePreset");       // d'avant les dossiers de presets : seul le nom etait garde
+    const int cur = presets.restoreNamed (state, state.getProperty ("presetName", "Studio Clean").toString(), (int) factoryPresets().size(), [] (int i) { return juce::String (factoryPresets()[(size_t) i].name); });
+    noteLoaded();
+    if (cur == NineHandsPresets::editedIndex) loadedUnknown = true;
+    else if (oldProject && cur < (int) factoryPresets().size())
+    {
+        const auto& p = factoryPresets()[(size_t) cur];
+        loadedValues = { p.reduction, p.sensitivity, p.smooth, (float) p.mode };
+    }
     if (auto* p = params[pLearn]) p->setValueNotifyingHost (0.0f);
 }
 
