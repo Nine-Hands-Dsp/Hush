@@ -46,7 +46,7 @@ public:
     juce::RangedAudioParameter* param (int i) const { return params[(size_t) i]; }
 
     // ---- etat d'interface (message thread)
-    NineHandsSize::OwnSize ownSize;          // taille choisie pour cette fenêtre, enregistrée avec le projet
+    NineHandsSize::OwnSize ownSize;          // taille choisie pour cette fenêtre, le temps de la session
     float glow = 1.0f;              // 0.25 / 0.5 / 0.75 / 1.0
 
     // ---- apprentissage (lu par l'interface)
