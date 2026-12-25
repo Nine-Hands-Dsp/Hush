@@ -5,6 +5,7 @@
 #include <array>
 #include <atomic>
 #include "NineHandsPresets.h"
+#include "NineHandsSize.h"
 
 class HushAudioProcessor : public juce::AudioProcessor, private juce::Timer
 {
@@ -45,7 +46,7 @@ public:
     juce::RangedAudioParameter* param (int i) const { return params[(size_t) i]; }
 
     // ---- etat d'interface (message thread)
-    std::atomic<int> uiSizeIdx { -1 };   // taille choisie au menu de cette instance (-1 = taille par defaut)
+    NineHandsSize::OwnSize ownSize;          // taille choisie pour cette fenêtre, enregistrée avec le projet
     float glow = 1.0f;              // 0.25 / 0.5 / 0.75 / 1.0
 
     // ---- apprentissage (lu par l'interface)

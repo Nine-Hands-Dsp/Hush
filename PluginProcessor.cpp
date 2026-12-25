@@ -346,12 +346,13 @@ void HushAudioProcessor::getStateInformation (juce::MemoryBlock& destData)
         state.removeProperty ("profile", nullptr);
         state.removeProperty ("profileFft", nullptr);
     }
-    if (auto xml = state.createXml()) copyXmlToBinary (*xml, destData);
+    if (auto xml = state.createXml()) { ownSize.save (*xml); copyXmlToBinary (*xml, destData); }
 }
 
 void HushAudioProcessor::setStateInformation (const void* data, int sizeInBytes)
 {
     auto xml = getXmlFromBinary (data, sizeInBytes);
+    if (xml != nullptr) ownSize.load (*xml);
     if (xml == nullptr) return;
     auto state = juce::ValueTree::fromXml (*xml);
     if (! state.isValid()) return;

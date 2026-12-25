@@ -284,7 +284,8 @@ HushAudioProcessorEditor::HushAudioProcessorEditor (HushAudioProcessor& p)
     if (auto* c = getConstrainer()) c->setFixedAspectRatio ((double) Layout::W / (double) Layout::H);
     hostLock.setLimits (minW, Layout::defaultH, maxW, Layout::maxH);
     pill->line = proc.presetLine(); lastPresetCounter = proc.presetCounter.load();
-    setWindowHeight (sizeHeight (NineHandsWindow::openIndex (JucePlugin_Name, proc.uiSizeIdx.load(), numSizes)));
+    // taille de la fenetre : celle choisie pour elle (enregistree avec le projet), sinon la taille par defaut
+    sizeKeeper.open (*this, WigaWindowSize::file (JucePlugin_Name), proc.ownSize, { { 60, sizeHeight (0) }, { 75, sizeHeight (1) }, { 100, sizeHeight (2) } }, Layout::maxH, [this] (int h) { setWindowHeight (h); });
     startTimerHz (30);
 }
 
@@ -478,7 +479,7 @@ void HushAudioProcessorEditor::timerCallback()
     }
     else if (++rendererTick >= 30) { rendererTick = 0; useSoftwareRenderer(); }
     hostLock.track (*this);
-    sizeKeeper.tick (*this, getHeight(), [this] { return sizeHeight (NineHandsWindow::openIndex (JucePlugin_Name, proc.uiSizeIdx.load(), numSizes)); }, [this] (int h) { setWindowHeight (h); });
+    sizeKeeper.tick();
 
     if (pendingAskMs > 0.0 && isShowing() && nowMs() - pendingAskMs > 1500.0)
     {
@@ -696,8 +697,7 @@ juce::PopupMenu HushAudioProcessorEditor::buildContextMenu (int pi)
     m.addSeparator();
 
     // 5. taille
-    const char* labels[numSizes] = { "60 %", "75 %", "100 %" };
-    m.addSubMenu ("Plugin Size", NineHandsWindow::sizeMenu (JucePlugin_Name, numSizes, labels, Layout::heights, getHeight()));
+    m.addSubMenu ("Plugin Size", sizeKeeper.menu());
 
     // 6. halo des lumieres (LED, poussoir learn) : 25 / 50 / 75 / 100 %
     m.addSubMenu ("Glow Intensity", NineHandsWindow::glowMenu (juce::roundToInt (proc.glow * 100.0f)));
@@ -711,8 +711,7 @@ void HushAudioProcessorEditor::handleMenu (int r, int pi)
     if (r == 1) { pr.armMidiLearn (pr.armedParam() == pi ? -1 : pi); return; }
     if (r == 2) { pr.forgetMidi (pi); showStatus ("MIDI CLEARED"); return; }
     if (r == NineHandsWindow::idLatch || r == NineHandsWindow::idMomentary) { pr.footMode.store (r == NineHandsWindow::idMomentary ? 1 : 0); return; }
-    int inst = pr.uiSizeIdx.load();
-    if (const int sz = NineHandsWindow::handleSize (r, JucePlugin_Name, numSizes, inst); sz >= 0) { pr.uiSizeIdx = inst; setWindowHeight (sizeHeight (sz)); return; }
+    if (sizeKeeper.handle (r)) return;
     if (const int pc = NineHandsWindow::handleGlow (r, JucePlugin_Name))
     {
         pr.glow = (float) pc / 100.0f;
